@@ -7,6 +7,7 @@ import AdvisoryCard from './AdvisoryCard';
 import SoilHealthCard from './SoilHealthCard';
 import FarmRoiPlannerCard from './FarmRoiPlannerCard';
 import GovtSchemeMatcherCard from './GovtSchemeMatcherCard';
+import ProactiveWatchdogCard from './ProactiveWatchdogCard';
 import DecisionTraceModal from './DecisionTraceModal';
 import PrintableTraceReport from './PrintableTraceReport';
 import { translations, tCrop, tStage, tStatus } from '../utils/translations';
@@ -165,6 +166,9 @@ export default function ParcelDashboard({ lang = 'en', advisoryData, onNewSearch
 
         {/* Dynamic Government Scheme & Subsidy Eligibility Matcher */}
         <GovtSchemeMatcherCard advisoryData={advisoryData} lang={lang} />
+
+        {/* Proactive Weather-Trigger & Pest Outbreak Watchdog Agent */}
+        <ProactiveWatchdogCard advisoryData={advisoryData} lang={lang} mode="parcel" />
       </div>
 
       {/* ─── DEDICATED STRUCTURED PDF DOCUMENT (Printed on window.print()) ─── */}

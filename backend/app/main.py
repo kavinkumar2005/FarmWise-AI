@@ -1,4 +1,5 @@
 import os
+import asyncio
 import shutil
 import uuid
 from pathlib import Path
@@ -20,6 +21,7 @@ from app.services.weather_service import weather_service
 from app.services.market_service import market_service
 from app.rag.knowledge_base import rag_engine
 from app.agents.chat_agent import chat_agent
+from app.agents.watchdog_agent import watchdog_agent
 
 # Initialize FastAPI App
 app = FastAPI(
@@ -37,10 +39,22 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Startup: Load dataset
+async def _periodic_watchdog_loop():
+    """Autonomous background scheduler that scans parcels every 6 hours."""
+    await asyncio.sleep(5)
+    while True:
+        try:
+            await asyncio.to_thread(watchdog_agent.scan_registered_parcels, 8, False)
+        except Exception as exc:
+            print(f"[Watchdog Scheduler] Background scan error: {exc}")
+        await asyncio.sleep(watchdog_agent.scan_interval_minutes * 60)
+
+
+# Startup: Load dataset & start autonomous Watchdog loop
 @app.on_event("startup")
-def startup_event():
+async def startup_event():
     db.load_data()
+    asyncio.create_task(_periodic_watchdog_loop())
 
 uploads_dir = Path(__file__).resolve().parent.parent / "uploads"
 uploads_dir.mkdir(exist_ok=True)
@@ -802,6 +816,54 @@ def get_admin_crop_recommendation_analytics(
 def get_s3_storage(bucket: Optional[str] = None):
     """Returns the list of files stored in AWS S3 with temporary viewing links."""
     return aws_service.list_storage_objects(bucket_name=bucket)
+
+
+# --- Proactive Weather-Trigger & Pest Outbreak Watchdog Agent ---
+
+@app.get("/api/watchdog/parcel/{survey_number}")
+def get_parcel_watchdog_alert(
+    survey_number: str,
+    simulate_outbreak: bool = Query(False),
+    crop: Optional[str] = Query(None),
+    lat: Optional[float] = Query(None),
+    lon: Optional[float] = Query(None),
+):
+    """Evaluates 7-day Open-Meteo humidity/temp forecast for a single parcel and drafts a pre-verified Tamil SMS."""
+    parcel = dict(db.get_parcel(survey_number) or {})
+    if not parcel:
+        parcel = {
+            "survey_number": survey_number,
+            "village_name": "Sivagiri",
+            "district": "Tenkasi",
+            "latitude": lat if lat is not None else 9.2463,
+            "longitude": lon if lon is not None else 77.3798,
+            "recorded_crop": crop or "Rice (Paddy)",
+        }
+    else:
+        if crop:
+            parcel["recorded_crop"] = crop
+        if lat is not None:
+            parcel["latitude"] = lat
+        if lon is not None:
+            parcel["longitude"] = lon
+    return watchdog_agent.evaluate_parcel(parcel, simulate_outbreak=simulate_outbreak)
+
+
+@app.get("/api/watchdog/alerts")
+def get_watchdog_fleet_alerts():
+    """Returns the latest autonomous scheduled Watchdog scan across registered parcels."""
+    if watchdog_agent.last_fleet_result is not None:
+        return watchdog_agent.last_fleet_result
+    return watchdog_agent.scan_registered_parcels(limit=8, simulate_outbreak=False)
+
+
+@app.post("/api/watchdog/scan")
+def trigger_watchdog_fleet_scan(
+    limit: int = Query(8, ge=1, le=25),
+    simulate_outbreak: bool = Query(False),
+):
+    """Triggers an immediate autonomous fleet scan of registered parcels."""
+    return watchdog_agent.scan_registered_parcels(limit=limit, simulate_outbreak=simulate_outbreak)
 
 # Mount Frontend static build if present
 frontend_dist = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"

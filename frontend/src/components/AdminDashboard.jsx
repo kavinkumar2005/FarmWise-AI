@@ -11,6 +11,7 @@ import AdminRecordTable from './AdminRecordTable';
 import AdminRecordDetailModal from './AdminRecordDetailModal';
 import AdminVoiceCopilot from './AdminVoiceCopilot';
 import AdminGeoVerificationPanel from './AdminGeoVerificationPanel';
+import ProactiveWatchdogCard from './ProactiveWatchdogCard';
 
 export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
   // State for Filters
@@ -301,6 +302,9 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
             if (mapEl) mapEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }}
         />
+
+        {/* 4b. Proactive Weather-Trigger & Pest Outbreak Watchdog Fleet */}
+        <ProactiveWatchdogCard mode="fleet" />
 
         {/* 5. Crop Record Management Table */}
         <div className="space-y-2">
