@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { Mic, MicOff, Send, Volume2, VolumeX, Sparkles, TrendingUp, Sprout, HeartPulse, IndianRupee, Loader2, Languages } from 'lucide-react';
-import { api } from '../services/api';
+import { api, BACKEND_BASE } from '../services/api';
 
 const DEMO_QUERIES = [
   "Show me the healthy crops of paddy and sugarcane in Tenkasi district",
@@ -18,14 +18,59 @@ export default function AdminVoiceCopilot({ onApplyVoiceResult }) {
   const [result, setResult] = useState(null);
   const recognitionRef = useRef(null);
   const utteranceRef = useRef(null);
+  const audioRef = useRef(null);
+
+  const stopSpeaking = () => {
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+      audioRef.current = null;
+    }
+    setIsSpeaking(false);
+  };
 
   const speakResponse = (text, langCode = voiceLang, force = false) => {
-    if ((!voiceEnabled && !force) || !text || typeof window === 'undefined' || !window.speechSynthesis) return;
+    if ((!voiceEnabled && !force) || !text || typeof window === 'undefined') return;
     if (force && !voiceEnabled) setVoiceEnabled(true);
 
-    const synth = window.speechSynthesis;
-    synth.cancel();
+    stopSpeaking();
 
+    const synth = window.speechSynthesis;
+    const voices = synth ? synth.getVoices() : [];
+    const targetPrefix = langCode === 'ta' ? 'ta' : 'en';
+    const nativeVoice =
+      voices.find((v) => v.lang.toLowerCase() === (langCode === 'ta' ? 'ta-in' : 'en-in')) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith(targetPrefix));
+
+    // If Tamil is requested and the browser/OS has no native Tamil voice,
+    // use audio TTS stream so it speaks Tamil words instead of skipping to numbers only.
+    if (langCode === 'ta' && !nativeVoice) {
+      const cleanTa = text.replace(/,/g, '');
+      const primaryUrl = `${BACKEND_BASE}/api/voice/speak?lang=ta&text=${encodeURIComponent(cleanTa)}`;
+      const audio = new Audio(primaryUrl);
+      audioRef.current = audio;
+      setIsSpeaking(true);
+      audio.onended = () => setIsSpeaking(false);
+      audio.onerror = () => {
+        // Fallback to direct Google TTS endpoint if backend host is offline
+        const fallbackAudio = new Audio(
+          `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(cleanTa.slice(0, 200))}&tl=ta&client=tw-ob`
+        );
+        audioRef.current = fallbackAudio;
+        fallbackAudio.onended = () => setIsSpeaking(false);
+        fallbackAudio.onerror = () => setIsSpeaking(false);
+        fallbackAudio.play().catch(() => setIsSpeaking(false));
+      };
+      audio.play().catch(() => {
+        audio.onerror?.();
+      });
+      return;
+    }
+
+    if (!synth) return;
     setTimeout(() => {
       try {
         synth.resume();
@@ -33,13 +78,7 @@ export default function AdminVoiceCopilot({ onApplyVoiceResult }) {
         utterance.lang = langCode === 'ta' ? 'ta-IN' : 'en-IN';
         utterance.rate = langCode === 'ta' ? 0.92 : 0.96;
         utterance.pitch = 1.0;
-
-        const voices = synth.getVoices();
-        const targetPrefix = langCode === 'ta' ? 'ta' : 'en';
-        const preferred =
-          voices.find((v) => v.lang === utterance.lang) ||
-          voices.find((v) => v.lang.toLowerCase().startsWith(targetPrefix));
-        if (preferred) utterance.voice = preferred;
+        if (nativeVoice) utterance.voice = nativeVoice;
 
         utterance.onstart = () => setIsSpeaking(true);
         utterance.onend = () => setIsSpeaking(false);
@@ -52,13 +91,6 @@ export default function AdminVoiceCopilot({ onApplyVoiceResult }) {
         setIsSpeaking(false);
       }
     }, 60);
-  };
-
-  const stopSpeaking = () => {
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
-    setIsSpeaking(false);
   };
 
   const handleRunQuery = async (textToRun) => {

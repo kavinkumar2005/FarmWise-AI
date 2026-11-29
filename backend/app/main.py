@@ -337,6 +337,24 @@ Text to translate:
         "language": target_lang
     }
 
+@app.get("/api/voice/speak")
+def voice_tts_proxy(text: str = Query(...), lang: str = Query("ta")):
+    """Streams natural Tamil/English TTS audio so browsers without local OS Tamil voices can speak Tamil clearly."""
+    from fastapi.responses import Response
+    import requests as _req
+    try:
+        r = _req.get(
+            "https://translate.google.com/translate_tts",
+            params={"ie": "UTF-8", "q": text[:350], "tl": lang, "client": "tw-ob"},
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=6.0,
+        )
+        if r.status_code == 200 and r.content:
+            return Response(content=r.content, media_type="audio/mpeg")
+    except Exception as exc:
+        print(f"[WARN] TTS proxy failed: {exc}")
+    raise HTTPException(status_code=503, detail="TTS audio service unavailable")
+
 # ─────────────────────────────────────────────────────────────
 # ADMIN GEOGRAPHIC CROP MONITORING DASHBOARD APIS
 # ─────────────────────────────────────────────────────────────
