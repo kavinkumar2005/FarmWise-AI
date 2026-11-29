@@ -2221,28 +2221,28 @@ If the question is in English, reply in English.`;
 
     const ql = String(query || '').toLowerCase();
     let district = 'ALL';
-    if (ql.includes('salem')) district = 'Salem';
-    else if (ql.includes('tenkasi')) district = 'Tenkasi';
-    else if (ql.includes('thoothukudi') || ql.includes('tuticorin')) district = 'Thoothukudi';
-    else if (ql.includes('erode')) district = 'Erode';
+    if (ql.includes('salem') || query.includes('சேலம்')) district = 'Salem';
+    else if (ql.includes('tenkasi') || query.includes('தென்காசி')) district = 'Tenkasi';
+    else if (ql.includes('thoothukudi') || ql.includes('tuticorin') || query.includes('தூத்துக்குடி')) district = 'Thoothukudi';
+    else if (ql.includes('erode') || query.includes('ஈரோடு')) district = 'Erode';
 
     const aliases = [
-      ['Rice (Paddy)', ['paddy', 'rice', 'nel']],
-      ['Sugarcane', ['sugarcane', 'cane', 'karumbu']],
-      ['Coconut', ['coconut', 'thennai']],
-      ['Maize', ['maize', 'corn']],
-      ['Banana', ['banana', 'vazhai']],
-      ['Groundnut', ['groundnut', 'peanut']],
-      ['Cotton', ['cotton', 'paruthi']]
+      ['Rice (Paddy)', ['paddy', 'rice', 'nel', 'நெல்']],
+      ['Sugarcane', ['sugarcane', 'cane', 'karumbu', 'கரும்பு']],
+      ['Coconut', ['coconut', 'thennai', 'தென்னை']],
+      ['Maize', ['maize', 'corn', 'மக்காச்சோளம்']],
+      ['Banana', ['banana', 'vazhai', 'வாழை']],
+      ['Groundnut', ['groundnut', 'peanut', 'நிலக்கடலை']],
+      ['Cotton', ['cotton', 'paruthi', 'பருத்தி']]
     ];
-    const matchedCrops = aliases.filter(([, keys]) => keys.some((k) => ql.includes(k))).map(([name]) => name);
+    const matchedCrops = aliases.filter(([, keys]) => keys.some((k) => ql.includes(k) || query.includes(k))).map(([name]) => name);
     const cropParam = matchedCrops.length ? matchedCrops.join(',') : 'ALL';
 
     let health = 'ALL';
-    if (ql.includes('unhealthy') || ql.includes('poor') || ql.includes('sick')) health = 'UNHEALTHY';
-    else if (ql.includes('critical') || ql.includes('disease')) health = 'Critical';
-    else if (ql.includes('moderate')) health = 'Moderate';
-    else if (ql.includes('healthy')) health = 'Healthy';
+    if (ql.includes('unhealthy') || ql.includes('poor') || ql.includes('sick') || query.includes('ஆரோக்கியமற்ற')) health = 'UNHEALTHY';
+    else if (ql.includes('critical') || ql.includes('disease') || query.includes('பாதிக்கப்பட்ட') || query.includes('நோய்')) health = 'Critical';
+    else if (ql.includes('moderate') || query.includes('நடுத்தர')) health = 'Moderate';
+    else if (ql.includes('healthy') || query.includes('ஆரோக்கியமான') || query.includes('நல்ல')) health = 'Healthy';
 
     const distCenters = {
       Salem: { lat: 11.664, lng: 78.146, villages: ['Attur', 'Mettur', 'Omalur', 'Sankari', 'Thalaivasal'] },
@@ -2322,6 +2322,12 @@ If the question is in English, reply in English.`;
     const healthWord = health === 'ALL' ? '' : `${health.toLowerCase()} `;
     const speechText = `Showing ${filtered.length} ${healthWord}parcels of ${scopeText}, covering ${totalArea} acres. Out of ${allMarkers.length} total parcels, ${healthyCount} are healthy (${healthyPct} percent) and ${unhealthyCount} are unhealthy, with an average health score of ${avgHealth} percent. Estimated net profit is ${netProfit.toLocaleString('en-IN')} rupees. The map has been updated to focus on these parcels.`;
 
+    const distTaMap = { Salem: 'சேலம்', Tenkasi: 'தென்காசி', Thoothukudi: 'தூத்துக்குடி', Erode: 'ஈரோடு', ALL: 'தமிழ்நாடு' };
+    const cropTaMap = { 'Rice (Paddy)': 'நெல்', Sugarcane: 'கரும்பு', Coconut: 'தென்னை', Maize: 'மக்காச்சோளம்', Banana: 'வாழை', Groundnut: 'நிலக்கடலை', Cotton: 'பருத்தி' };
+    const healthTaMap = { Healthy: 'ஆரோக்கியமான ', Critical: 'பாதிக்கப்பட்ட ', Moderate: 'நடுத்தர ', UNHEALTHY: 'ஆரோக்கியமற்ற ' };
+    const cropsTa = matchedCrops.length ? matchedCrops.map((c) => cropTaMap[c] || c).join(' மற்றும் ') : 'அனைத்து பயிர்கள்';
+    const speechTextTa = `${distTaMap[district] || 'தமிழ்நாடு'} மாவட்டத்தில் ${cropsTa} ${healthTaMap[health] || ''}பயிர்களின் ${filtered.length} நிலங்கள் (${totalArea} ஏக்கர்) வரைபடத்தில் காட்டப்படுகின்றன. மொத்த ${allMarkers.length} நிலங்களில் ${healthyCount} ஆரோக்கியமாகவும் (${healthyPct} சதவீதம்), ${unhealthyCount} பாதிப்புடனும் உள்ளன. சராசரி பயிர் நல மதிப்பெண் ${avgHealth} சதவீதம். கணிக்கப்பட்ட நிகர லாபம் ${netProfit.toLocaleString('en-IN')} ரூபாய்.`;
+
     return {
       query,
       applied_filters: { district, crop: cropParam, health },
@@ -2339,6 +2345,7 @@ If the question is in English, reply in English.`;
         crop_breakdown: Object.values(breakdownMap)
       },
       speech_text: speechText,
+      speech_text_ta: speechTextTa,
       markers_data: {
         total_matches: filtered.length,
         rendered_count: filtered.length,

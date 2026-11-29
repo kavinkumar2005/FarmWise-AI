@@ -409,35 +409,40 @@ def admin_voice_query(payload: AdminVoiceQueryPayload):
     q = (payload.query or "").strip()
     ql = q.lower()
 
-    # Parse District
+    # Parse District (EN + TA)
     district = "ALL"
-    for d in ["Salem", "Tenkasi", "Thoothukudi", "Erode"]:
-        if d.lower() in ql:
+    for d, aliases in [
+        ("Salem", ["salem", "சேலம்"]),
+        ("Tenkasi", ["tenkasi", "தென்காசி"]),
+        ("Thoothukudi", ["thoothukudi", "tuticorin", "தூத்துக்குடி"]),
+        ("Erode", ["erode", "ஈரோடு"]),
+    ]:
+        if any(a in ql or a in q for a in aliases):
             district = d
             break
 
-    # Parse Crops (supports multiple crops e.g. 'paddy and sugarcane')
+    # Parse Crops (supports multiple crops e.g. 'paddy and sugarcane' or Tamil)
     crop_aliases = [
-        ("Rice (Paddy)", ["paddy", "rice", "nel"]),
-        ("Sugarcane", ["sugarcane", "cane", "karumbu"]),
-        ("Coconut", ["coconut", "thennai"]),
-        ("Maize", ["maize", "corn"]),
-        ("Banana", ["banana", "vazhai"]),
-        ("Groundnut", ["groundnut", "peanut"]),
-        ("Cotton", ["cotton", "paruthi"]),
+        ("Rice (Paddy)", ["paddy", "rice", "nel", "நெல்"]),
+        ("Sugarcane", ["sugarcane", "cane", "karumbu", "கரும்பு"]),
+        ("Coconut", ["coconut", "thennai", "தென்னை"]),
+        ("Maize", ["maize", "corn", "மக்காச்சோளம்"]),
+        ("Banana", ["banana", "vazhai", "வாழை"]),
+        ("Groundnut", ["groundnut", "peanut", "நிலக்கடலை"]),
+        ("Cotton", ["cotton", "paruthi", "பருத்தி"]),
     ]
-    matched_crops = [cname for cname, keys in crop_aliases if any(k in ql for k in keys)]
+    matched_crops = [cname for cname, keys in crop_aliases if any(k in ql or k in q for k in keys)]
     crop_param = ",".join(matched_crops) if matched_crops else "ALL"
 
-    # Parse Health
+    # Parse Health (EN + TA)
     health = "ALL"
-    if "unhealthy" in ql or "poor" in ql or "sick" in ql:
+    if any(k in ql or k in q for k in ["unhealthy", "poor", "sick", "பாதிக்கப்பட்ட"]):
         health = "UNHEALTHY"
-    elif "critical" in ql or "disease" in ql:
+    elif any(k in ql or k in q for k in ["critical", "disease", "நோய்", "ஆபத்தான"]):
         health = "Critical"
-    elif "moderate" in ql:
+    elif any(k in ql or k in q for k in ["moderate", "நடுத்தர"]):
         health = "Moderate"
-    elif "healthy" in ql:
+    elif any(k in ql or k in q for k in ["healthy", "ஆரோக்கியமான", "நல்ல"]):
         health = "Healthy"
 
     # Compute analytics across all matching district+crop records (for healthy vs unhealthy comparison)
@@ -488,6 +493,16 @@ def admin_voice_query(payload: AdminVoiceQueryPayload):
         f"Estimated net profit is {est_net_profit:,} rupees. The map has been updated to focus on these parcels."
     )
 
+    dist_ta = {"Salem": "சேலம்", "Tenkasi": "தென்காசி", "Thoothukudi": "தூத்துக்குடி", "Erode": "ஈரோடு"}.get(district, "தமிழ்நாடு")
+    crop_ta_map = {"Rice (Paddy)": "நெல்", "Sugarcane": "கரும்பு", "Coconut": "தென்னை", "Maize": "மக்காச்சோளம்", "Banana": "வாழை", "Groundnut": "நிலக்கடலை", "Cotton": "பருத்தி"}
+    crops_ta = " மற்றும் ".join(crop_ta_map.get(c, c) for c in matched_crops) if matched_crops else "அனைத்து பயிர்கள்"
+    health_ta = {"Healthy": "ஆரோக்கியமான ", "Critical": "பாதிக்கப்பட்ட ", "Moderate": "நடுத்தர ", "UNHEALTHY": "ஆரோக்கியமற்ற "}.get(health, "")
+    speech_text_ta = (
+        f"{dist_ta} மாவட்டத்தில் {crops_ta} {health_ta}பயிர்களின் {len(filtered_scope)} நிலங்கள் ({total_area} ஏக்கர்) வரைபடத்தில் காட்டப்படுகின்றன. "
+        f"மொத்த {total_in_scope} நிலங்களில் {healthy_count} ஆரோக்கியமாகவும் ({healthy_pct} சதவீதம்), {unhealthy_count} பாதிப்புடனும் உள்ளன. "
+        f"சராசரி பயிர் நல மதிப்பெண் {avg_health} சதவீதம். கணிக்கப்பட்ட நிகர லாபம் {est_net_profit:,} ரூபாய்."
+    )
+
     return {
         "query": q,
         "applied_filters": {
@@ -509,6 +524,7 @@ def admin_voice_query(payload: AdminVoiceQueryPayload):
             "crop_breakdown": list(crop_breakdown.values()),
         },
         "speech_text": speech_text,
+        "speech_text_ta": speech_text_ta,
         "markers_data": markers_res,
     }
 

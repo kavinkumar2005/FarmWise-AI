@@ -12,7 +12,6 @@ export default function ImageUploadModal({ isOpen, onClose, onUploadComplete, la
   const [showVerifySection, setShowVerifySection] = useState(false);
   const [captureMode, setCaptureMode] = useState('360_MULTI_ANGLE');
   const [gpsCoords, setGpsCoords] = useState(null);
-  const [simulateSpoof, setSimulateSpoof] = useState(false);
   const [isSubmittingVerify, setIsSubmittingVerify] = useState(false);
   const [verifyResult, setVerifyResult] = useState(null);
   const fileInputRef = useRef(null);
@@ -108,10 +107,6 @@ export default function ImageUploadModal({ isOpen, onClose, onUploadComplete, la
   };
 
   const handleCaptureGps = () => {
-    if (simulateSpoof) {
-      setGpsCoords({ lat: 13.0827, lon: 80.2707, accuracy: 12, label: 'Chennai (Simulated Spoof)' });
-      return;
-    }
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
@@ -136,9 +131,7 @@ export default function ImageUploadModal({ isOpen, onClose, onUploadComplete, la
     setIsSubmittingVerify(true);
     setVerifyResult(null);
     try {
-      const coords = simulateSpoof
-        ? { lat: 13.0827, lon: 80.2707, accuracy: 12 }
-        : (gpsCoords || { lat: 9.24645, lon: 77.37988, accuracy: 9 });
+      const coords = gpsCoords || { lat: 9.24645, lon: 77.37988, accuracy: 9 };
       const res = await api.submitGeoVerification({
         survey_number: surveyNo || '1342',
         reported_lat: coords.lat,
@@ -314,23 +307,6 @@ export default function ImageUploadModal({ isOpen, onClose, onUploadComplete, la
                     <MapPin className="w-3 h-3" />
                     {gpsCoords ? `${gpsCoords.lat}°N, ${gpsCoords.lon}°E (±${gpsCoords.accuracy}m)` : 'Capture GPS'}
                   </button>
-
-                  <label className="inline-flex items-center gap-1.5 text-[11px] text-rose-700 font-semibold cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={simulateSpoof}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setSimulateSpoof(checked);
-                        setGpsCoords(
-                          checked
-                            ? { lat: 13.0827, lon: 80.2707, accuracy: 12, label: 'Chennai (Simulated Spoof)' }
-                            : { lat: 9.24645, lon: 77.37988, accuracy: 8, label: 'Sivagiri Field GPS' }
-                        );
-                      }}
-                    />
-                    <span>Simulate Chennai Spoof</span>
-                  </label>
                 </div>
 
                 <button

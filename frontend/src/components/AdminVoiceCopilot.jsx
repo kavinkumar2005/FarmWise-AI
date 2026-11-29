@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { Mic, MicOff, Send, Volume2, VolumeX, Sparkles, TrendingUp, Sprout, HeartPulse, IndianRupee, Loader2 } from 'lucide-react';
+import { Mic, MicOff, Send, Volume2, VolumeX, Sparkles, TrendingUp, Sprout, HeartPulse, IndianRupee, Loader2, Languages } from 'lucide-react';
 import { api } from '../services/api';
 
 const DEMO_QUERIES = [
@@ -14,11 +14,12 @@ export default function AdminVoiceCopilot({ onApplyVoiceResult }) {
   const [isLoading, setIsLoading] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [voiceLang, setVoiceLang] = useState('ta');
   const [result, setResult] = useState(null);
   const recognitionRef = useRef(null);
   const utteranceRef = useRef(null);
 
-  const speakResponse = (text, force = false) => {
+  const speakResponse = (text, langCode = voiceLang, force = false) => {
     if ((!voiceEnabled && !force) || !text || typeof window === 'undefined' || !window.speechSynthesis) return;
     if (force && !voiceEnabled) setVoiceEnabled(true);
 
@@ -29,14 +30,15 @@ export default function AdminVoiceCopilot({ onApplyVoiceResult }) {
       try {
         synth.resume();
         const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = 'en-IN';
-        utterance.rate = 0.96;
+        utterance.lang = langCode === 'ta' ? 'ta-IN' : 'en-IN';
+        utterance.rate = langCode === 'ta' ? 0.92 : 0.96;
         utterance.pitch = 1.0;
 
         const voices = synth.getVoices();
+        const targetPrefix = langCode === 'ta' ? 'ta' : 'en';
         const preferred =
-          voices.find((v) => v.lang === 'en-IN') ||
-          voices.find((v) => v.lang.startsWith('en'));
+          voices.find((v) => v.lang === utterance.lang) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith(targetPrefix));
         if (preferred) utterance.voice = preferred;
 
         utterance.onstart = () => setIsSpeaking(true);
@@ -70,8 +72,9 @@ export default function AdminVoiceCopilot({ onApplyVoiceResult }) {
       if (onApplyVoiceResult) {
         onApplyVoiceResult(res);
       }
-      if (res?.speech_text) {
-        speakResponse(res.speech_text, false);
+      const spoken = voiceLang === 'ta' ? (res?.speech_text_ta || res?.speech_text) : res?.speech_text;
+      if (spoken) {
+        speakResponse(spoken, voiceLang, false);
       }
     } finally {
       setIsLoading(false);
@@ -90,7 +93,7 @@ export default function AdminVoiceCopilot({ onApplyVoiceResult }) {
       return;
     }
     const rec = new SpeechRecognition();
-    rec.lang = 'en-IN';
+    rec.lang = voiceLang === 'ta' ? 'ta-IN' : 'en-IN';
     rec.interimResults = false;
     rec.maxAlternatives = 1;
     rec.onstart = () => setIsListening(true);
@@ -108,6 +111,7 @@ export default function AdminVoiceCopilot({ onApplyVoiceResult }) {
   };
 
   const a = result?.analytics;
+  const activeSpeechText = voiceLang === 'ta' ? (result?.speech_text_ta || result?.speech_text) : result?.speech_text;
 
   return (
     <div className="bg-white rounded-3xl p-5 sm:p-6 text-slate-900 shadow-xs border border-slate-200/80 space-y-4">
@@ -117,11 +121,8 @@ export default function AdminVoiceCopilot({ onApplyVoiceResult }) {
             <Sparkles className="w-4 h-4" />
           </div>
           <div>
-            <h3 className="font-bold text-sm sm:text-base tracking-tight text-slate-900 flex items-center gap-2">
-              <span>Interactive GIS Voice &amp; Analytics Assistant</span>
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold">
-                Map-Synced
-              </span>
+            <h3 className="font-bold text-sm sm:text-base tracking-tight text-slate-900">
+              Interactive GIS Voice &amp; Analytics Assistant
             </h3>
             <p className="text-xs text-slate-500">
               Ask by voice or text to filter the map, compute healthy/unhealthy counts, average scores, and profit projections.
@@ -129,21 +130,36 @@ export default function AdminVoiceCopilot({ onApplyVoiceResult }) {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (isSpeaking) stopSpeaking();
-            setVoiceEnabled((v) => !v);
-          }}
-          className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors cursor-pointer ${
-            voiceEnabled
-              ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-              : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
-          }`}
-        >
-          {voiceEnabled ? <Volume2 className="w-3.5 h-3.5 text-emerald-600" /> : <VolumeX className="w-3.5 h-3.5 text-slate-500" />}
-          <span>{isSpeaking ? 'Speaking...' : voiceEnabled ? 'Audio Reply On' : 'Muted'}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              stopSpeaking();
+              setVoiceLang((l) => (l === 'ta' ? 'en' : 'ta'));
+            }}
+            className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+            title="Switch assistant voice language"
+          >
+            <Languages className="w-3.5 h-3.5 text-emerald-700" />
+            <span>{voiceLang === 'ta' ? 'தமிழ் Voice' : 'EN Voice'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (isSpeaking) stopSpeaking();
+              setVoiceEnabled((v) => !v);
+            }}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors cursor-pointer ${
+              voiceEnabled
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+            }`}
+          >
+            {voiceEnabled ? <Volume2 className="w-3.5 h-3.5 text-emerald-600" /> : <VolumeX className="w-3.5 h-3.5 text-slate-500" />}
+            <span>{isSpeaking ? 'Speaking...' : voiceEnabled ? 'Audio Reply On' : 'Muted'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Input Row */}
@@ -207,11 +223,11 @@ export default function AdminVoiceCopilot({ onApplyVoiceResult }) {
           <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex items-start justify-between gap-3 text-xs text-slate-800 leading-relaxed">
             <div className="flex items-start gap-2">
               <Volume2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-              <span className="font-medium">{result.speech_text}</span>
+              <span className="font-medium">{activeSpeechText}</span>
             </div>
             <button
               type="button"
-              onClick={() => (isSpeaking ? stopSpeaking() : speakResponse(result.speech_text, true))}
+              onClick={() => (isSpeaking ? stopSpeaking() : speakResponse(activeSpeechText, voiceLang, true))}
               className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shrink-0 cursor-pointer"
             >
               {isSpeaking ? 'Stop' : 'Replay'}
