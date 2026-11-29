@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Sparkles, TrendingUp, ChevronRight,
   Beaker, Play, Square, Loader2, Languages,
-  MapPin, CloudSun
+  MapPin, CloudSun, Share2, Copy, Check, X
 } from 'lucide-react';
 import { api } from '../services/api';
 import {
@@ -293,6 +293,15 @@ export default function AdvisoryCard({ advisoryData, lang = 'en', onOpenTrace })
   const t = translations[lang] || translations.en;
 
   const schedule = advisoryData.fertilizer_schedule || [];
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [copiedSms, setCopiedSms] = useState(false);
+
+  const parcel = advisoryData.parcel || {};
+  const soil = advisoryData.soil_profile || {};
+  const cropName = advisoryData.crop_analysis?.crop_name || parcel.recorded_crop || 'Coconut';
+  const smsSummary = lang === 'ta'
+    ? `UzhavanAI #${parcel.survey_number || '1342'} (${parcel.village_name || 'Sivagiri'}): ${tCrop(cropName, 'ta')} நலம் | pH ${soil.ph ?? 5.9} | உரம்: ${schedule[0]?.fertilizer || 'TNAU NPK'} | மண்டி: ${advisoryData.market_prices?.modal_price || '₹32/நட்'}`
+    : `UzhavanAI #${parcel.survey_number || '1342'} (${parcel.village_name || 'Sivagiri'}): ${cropName} | pH ${soil.ph ?? 5.9} | Basal: ${schedule[0]?.fertilizer || 'TNAU NPK'} | Mandi: ${advisoryData.market_prices?.modal_price || '₹32/Nut'}`;
 
   // Build structured small summarized bullet points
   const bulletGroups = buildAdvisoryBulletGroups(advisoryData, lang);
@@ -335,14 +344,74 @@ export default function AdvisoryCard({ advisoryData, lang = 'en', onOpenTrace })
           </div>
         </div>
 
-        <button
-          onClick={onOpenTrace}
-          className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-all shadow-sm hover:shadow active:scale-95 cursor-pointer"
-        >
-          <span>{t.aiTraceBtn || "View AI Decision Trace"}</span>
-          <ChevronRight className="w-4 h-4" />
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowShareModal(true)}
+            className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
+            title="Offline SMS / WhatsApp Summary"
+          >
+            <Share2 className="w-4 h-4" />
+            <span>{lang === 'ta' ? 'SMS / வாட்ஸ்அப்' : 'SMS / WhatsApp'}</span>
+          </button>
+
+          <button
+            onClick={onOpenTrace}
+            className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-all shadow-sm hover:shadow active:scale-95 cursor-pointer"
+          >
+            <span>{t.aiTraceBtn || "View AI Decision Trace"}</span>
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
       </div>
+
+      {/* Low-Bandwidth Rural SMS / WhatsApp Modal */}
+      {showShareModal && (
+        <div className="fixed inset-0 z-[2000] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-5 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                <Share2 className="w-4 h-4 text-emerald-600" />
+                <span>{lang === 'ta' ? 'கிராமப்புற குறைந்த தரவு SMS / வாட்ஸ்அப் சுருக்கம்' : 'Low-Bandwidth SMS & WhatsApp Advisory'}</span>
+              </h3>
+              <button onClick={() => setShowShareModal(false)} className="p-1 rounded-lg hover:bg-slate-100 cursor-pointer">
+                <X className="w-4 h-4 text-slate-500" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500">
+              {lang === 'ta'
+                ? 'இணையம் குறைவாக உள்ள வயல்வெளிகளில் SMS அல்லது வாட்ஸ்அப் மூலம் விவசாயிகளுக்கு உடனே அனுப்பலாம்.'
+                : 'Compressed 160-char rural advisory for low-connectivity fields and instant WhatsApp sharing.'}
+            </p>
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 font-mono text-xs text-slate-800 leading-relaxed">
+              {smsSummary}
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(smsSummary);
+                  setCopiedSms(true);
+                  setTimeout(() => setCopiedSms(false), 2000);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {copiedSms ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedSms ? (lang === 'ta' ? 'நகலெடுக்கப்பட்டது' : 'Copied!') : (lang === 'ta' ? 'SMS நகலெடு' : 'Copy SMS')}</span>
+              </button>
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(smsSummary)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>{lang === 'ta' ? 'வாட்ஸ்அப்பில் பகிர்' : 'Share on WhatsApp'}</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Advisory Summary with Claim-Level Provenance & Small Summarized Bullets */}
       <div className="bg-gradient-to-r from-emerald-50/70 via-green-50/50 to-teal-50/70 p-5 rounded-2xl border border-emerald-200/80 text-sm text-slate-800 leading-relaxed">

@@ -5,6 +5,8 @@ import CropAnalysisCard from './CropAnalysisCard';
 import WeatherCard from './WeatherCard';
 import AdvisoryCard from './AdvisoryCard';
 import SoilHealthCard from './SoilHealthCard';
+import FarmRoiPlannerCard from './FarmRoiPlannerCard';
+import GovtSchemeMatcherCard from './GovtSchemeMatcherCard';
 import DecisionTraceModal from './DecisionTraceModal';
 import PrintableTraceReport from './PrintableTraceReport';
 import { translations, tCrop, tStage, tStatus } from '../utils/translations';
@@ -157,6 +159,12 @@ export default function ParcelDashboard({ lang = 'en', advisoryData, onNewSearch
           lang={lang}
           onOpenTrace={() => setIsTraceOpen(true)}
         />
+
+        {/* Farmer ROI Calculator & 7-Day Weather-Synced Field Action Plan */}
+        <FarmRoiPlannerCard advisoryData={advisoryData} lang={lang} />
+
+        {/* Dynamic Government Scheme & Subsidy Eligibility Matcher */}
+        <GovtSchemeMatcherCard advisoryData={advisoryData} lang={lang} />
       </div>
 
       {/* ─── DEDICATED STRUCTURED PDF DOCUMENT (Printed on window.print()) ─── */}
