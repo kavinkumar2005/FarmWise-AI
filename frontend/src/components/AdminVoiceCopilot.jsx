@@ -3,7 +3,7 @@ import { Mic, MicOff, Send, Volume2, VolumeX, Sparkles, TrendingUp, Sprout, Hear
 import { api } from '../services/api';
 
 const DEMO_QUERIES = [
-  "Show me the healthy crops of paddy and sugarcane in Salem district",
+  "Show me the healthy crops of paddy and sugarcane in Tenkasi district",
   "Show critical disease alerts in Tenkasi",
   "Show all coconut and banana parcels in Thoothukudi"
 ];
@@ -188,7 +188,7 @@ export default function AdminVoiceCopilot({ onApplyVoiceResult }) {
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder='Try: "Show me the healthy crops of paddy and sugarcane in Salem district"'
+          placeholder='Try: "Show me the healthy crops of paddy and sugarcane in Tenkasi district"'
           className="flex-1 min-w-0 px-4 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white"
         />
 

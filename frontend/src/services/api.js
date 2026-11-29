@@ -1539,19 +1539,14 @@ If the question is in English, reply in English.`;
       console.warn("Failed fetching crop monitoring filters:", e);
     }
     return {
-      districts: ["Tenkasi", "Thoothukudi", "Salem", "Erode"],
+      districts: ["Tenkasi", "Thoothukudi"],
       taluks_by_district: {
         "Tenkasi": ["Sivagiri"],
-        "Thoothukudi": ["Thoothukudi"],
-        "Salem": ["Attur", "Mettur"],
-        "Erode": ["Gobichettipalayam"]
+        "Thoothukudi": ["Thoothukudi"]
       },
       villages_by_taluk: {
         "Sivagiri": ["Sivagiri", "Vasudevanallur", "Rayagiri", "Thenmalai", "Viswanathaperi", "Thalavaipuram"],
-        "Thoothukudi": ["Keelathattaparai", "Melathattaparai", "Peroorani", "Allikulam", "Ramasamypuram", "Umarikottai", "South Silukanpatti"],
-        "Attur": ["Attur", "Thalaivasal", "Pethanaickenpalayam"],
-        "Mettur": ["Mettur", "Omalur", "Sankari"],
-        "Gobichettipalayam": ["Gobichettipalayam", "Bhavani", "Sathyamangalam"]
+        "Thoothukudi": ["Keelathattaparai", "Melathattaparai", "Peroorani", "Allikulam", "Ramasamypuram", "Umarikottai", "South Silukanpatti"]
       },
       crops: ["Rice (Paddy)", "Coconut", "Maize", "Banana", "Sugarcane", "Groundnut", "Sorghum", "Cassava", "Marigold"],
       seasons: ["Rabi (Navarai / Winter)", "Kharif (Kuruvai / Samba)"],
@@ -2220,11 +2215,36 @@ If the question is in English, reply in English.`;
     }
 
     const ql = String(query || '').toLowerCase();
+    const unsupported = [
+      ['Salem', ['salem', 'சேலம்']],
+      ['Erode', ['erode', 'ஈரோடு']],
+      ['Chennai', ['chennai', 'சென்னை']],
+      ['Madurai', ['madurai', 'மதுரை']],
+      ['Coimbatore', ['coimbatore', 'கோயம்புத்தூர்']]
+    ];
+    for (const [uName, uKeys] of unsupported) {
+      if (uKeys.some((k) => ql.includes(k) || String(query).includes(k))) {
+        return {
+          query,
+          out_of_coverage: true,
+          applied_filters: { district: 'ALL', crop: 'ALL', health: 'ALL' },
+          analytics: {
+            matching_parcels: 0, total_in_scope: 0, healthy_count: 0,
+            unhealthy_count: 0, critical_count: 0, healthy_pct: 0,
+            avg_health_score: 0, total_area_acres: 0,
+            estimated_gross_revenue_inr: 0, estimated_net_profit_inr: 0,
+            crop_breakdown: []
+          },
+          speech_text: `Verified ground-truth cadastral data is currently available only for Tenkasi and Thoothukudi districts. ${uName} district is outside our indexed parcel dataset.`,
+          speech_text_ta: `தற்போது தென்காசி மற்றும் தூத்துக்குடி மாவட்டங்களுக்கான நில அளவை தரவுகள் மட்டுமே உள்ளன. ${uName} மாவட்டத் தரவுகள் இன்னும் இணைக்கப்படவில்லை.`,
+          markers_data: null
+        };
+      }
+    }
+
     let district = 'ALL';
-    if (ql.includes('salem') || query.includes('சேலம்')) district = 'Salem';
-    else if (ql.includes('tenkasi') || query.includes('தென்காசி')) district = 'Tenkasi';
+    if (ql.includes('tenkasi') || query.includes('தென்காசி')) district = 'Tenkasi';
     else if (ql.includes('thoothukudi') || ql.includes('tuticorin') || query.includes('தூத்துக்குடி')) district = 'Thoothukudi';
-    else if (ql.includes('erode') || query.includes('ஈரோடு')) district = 'Erode';
 
     const aliases = [
       ['Rice (Paddy)', ['paddy', 'rice', 'nel', 'நெல்']],

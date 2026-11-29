@@ -409,13 +409,40 @@ def admin_voice_query(payload: AdminVoiceQueryPayload):
     q = (payload.query or "").strip()
     ql = q.lower()
 
-    # Parse District (EN + TA)
+    # Grounded District Scope: Only Tenkasi and Thoothukudi have verified ground-truth datasets
+    unsupported_districts = [
+        ("Salem", ["salem", "சேலம்"]),
+        ("Erode", ["erode", "ஈரோடு"]),
+        ("Chennai", ["chennai", "சென்னை"]),
+        ("Madurai", ["madurai", "மதுரை"]),
+        ("Coimbatore", ["coimbatore", "கோயம்புத்தூர்"]),
+        ("Trichy", ["trichy", "tiruchirappalli", "திருச்சி"]),
+    ]
+    for u_name, u_aliases in unsupported_districts:
+        if any(a in ql or a in q for a in u_aliases):
+            msg_en = f"Verified ground-truth cadastral data is currently available only for Tenkasi and Thoothukudi districts. {u_name} district is outside our indexed parcel dataset."
+            msg_ta = f"தற்போது தென்காசி மற்றும் தூத்துக்குடி மாவட்டங்களுக்கான நில அளவை தரவுகள் மட்டுமே உள்ளன. {u_name} மாவட்டத் தரவுகள் இன்னும் இணைக்கப்படவில்லை."
+            return {
+                "query": q,
+                "out_of_coverage": True,
+                "applied_filters": {"district": "ALL", "crop": "ALL", "health": "ALL"},
+                "analytics": {
+                    "matching_parcels": 0, "total_in_scope": 0, "healthy_count": 0,
+                    "unhealthy_count": 0, "critical_count": 0, "healthy_pct": 0.0,
+                    "avg_health_score": 0.0, "total_area_acres": 0.0,
+                    "estimated_gross_revenue_inr": 0, "estimated_net_profit_inr": 0,
+                    "crop_breakdown": [],
+                },
+                "speech_text": msg_en,
+                "speech_text_ta": msg_ta,
+                "markers_data": None,
+            }
+
+    # Parse District (EN + TA) — Grounded to Tenkasi & Thoothukudi only
     district = "ALL"
     for d, aliases in [
-        ("Salem", ["salem", "சேலம்"]),
         ("Tenkasi", ["tenkasi", "தென்காசி"]),
         ("Thoothukudi", ["thoothukudi", "tuticorin", "தூத்துக்குடி"]),
-        ("Erode", ["erode", "ஈரோடு"]),
     ]:
         if any(a in ql or a in q for a in aliases):
             district = d

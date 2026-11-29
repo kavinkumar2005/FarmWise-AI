@@ -330,69 +330,6 @@ class CropMonitoringService:
                     records.append(rec)
                     self.crop_records_by_id[rec_id] = rec
 
-                # Append Salem & Erode multi-district cultivation records for statewide voice/GIS analytics
-                regional_seeds = [
-                    {"district": "Salem", "taluk": "Attur", "villages": ["Attur", "Thalaivasal", "Pethanaickenpalayam"], "base_lat": 11.598, "base_lng": 78.598, "crops": ["Rice (Paddy)", "Sugarcane", "Maize"]},
-                    {"district": "Salem", "taluk": "Mettur", "villages": ["Mettur", "Omalur", "Sankari"], "base_lat": 11.735, "base_lng": 77.965, "crops": ["Rice (Paddy)", "Sugarcane", "Coconut", "Banana"]},
-                    {"district": "Erode", "taluk": "Gobichettipalayam", "villages": ["Gobichettipalayam", "Bhavani", "Sathyamangalam"], "base_lat": 11.454, "base_lng": 77.442, "crops": ["Sugarcane", "Rice (Paddy)", "Banana", "Coconut"]},
-                ]
-                reg_idx = 0
-                for reg in regional_seeds:
-                    for i in range(60):
-                        reg_idx += 1
-                        v_name = reg["villages"][i % len(reg["villages"])]
-                        c_name = reg["crops"][i % len(reg["crops"])]
-                        is_healthy = (i % 5 != 0)
-                        is_crit = (i % 9 == 0)
-                        h_status = "Critical" if is_crit else ("Healthy" if is_healthy else "Moderate")
-                        h_score = 44 if is_crit else (91 - (i % 9) if is_healthy else 68)
-                        d_status = "Disease Detected" if is_crit else "No Disease Detected"
-                        ver_status = "Verified" if i % 4 != 0 else "Verification Required"
-                        m_color = "#991b1b" if d_status == "Disease Detected" else ("#ef4444" if h_status == "Critical" else ("#f97316" if ver_status != "Verified" else ("#eab308" if h_status == "Moderate" else "#16a34a")))
-                        angle = (i * 137.5) * 0.0174533
-                        rad = 0.006 + (i % 15) * 0.004
-                        lat_v = round(reg["base_lat"] + rad * __import__("math").cos(angle), 6)
-                        lng_v = round(reg["base_lng"] + rad * __import__("math").sin(angle) * 1.15, 6)
-                        rec_id = f"CR-REG-{reg_idx:04d}"
-                        f_name = FARMER_NAMES[reg_idx % len(FARMER_NAMES)]
-                        rec = {
-                            "id": rec_id,
-                            "parcel_id": f"TN-{reg['district'][:3].upper()}-{100 + i}",
-                            "survey_number": str(2100 + reg_idx),
-                            "sub_division": str((i % 3) + 1),
-                            "village_code": 636000 + reg_idx,
-                            "village_name": v_name,
-                            "taluk": reg["taluk"],
-                            "district": reg["district"],
-                            "latitude": lat_v,
-                            "longitude": lng_v,
-                            "farmer_id": f"FARMER-{8000 + reg_idx}",
-                            "farmer_name": f_name,
-                            "farmer_name_masked": f"{f_name[0]}. " + "*" * 5 + f_name[-3:],
-                            "crop_name": c_name,
-                            "crop_category": c_name,
-                            "crop_stage": "full_growth" if i % 2 == 0 else "vegetation",
-                            "crop_emoji": CROP_EMOJI_MAP.get(c_name, "🌱"),
-                            "crop_color": CROP_COLOR_MAP.get(c_name, "#10b981"),
-                            "marker_color": m_color,
-                            "area_acres": round(1.1 + (i % 6) * 0.35, 2),
-                            "season": "Rabi (Navarai / Winter)",
-                            "planting_date": "2024-09-12",
-                            "expected_harvest_date": "2025-02-15",
-                            "health_score": h_score,
-                            "health_status": h_status,
-                            "disease_status": d_status,
-                            "last_updated": "2026-11-28",
-                            "verification_status": ver_status,
-                            "priority": "HIGH" if is_crit else ("MEDIUM" if not is_healthy or ver_status != "Verified" else "LOW"),
-                            "priority_color": "#dc2626" if is_crit else ("#d97706" if not is_healthy else "#16a34a"),
-                            "priority_reason": "Active pathogen detected" if is_crit else "Routine monitoring",
-                            "alert_reviewed": False,
-                            "image_path": None
-                        }
-                        records.append(rec)
-                        self.crop_records_by_id[rec_id] = rec
-
                 self.crop_records = records
                 print(f"[OK] CropMonitoringService initialized with {len(self.crop_records)} registered cultivation records.")
 
