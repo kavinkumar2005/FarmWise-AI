@@ -4,7 +4,6 @@ import {
   RotateCcw, Sparkles, RefreshCw, FileText, ArrowLeft, TrendingUp, AlertTriangle 
 } from 'lucide-react';
 import { api } from '../services/api';
-import AdminFilterToolbar from './AdminFilterToolbar';
 import AdminAlertCards from './AdminAlertCards';
 import AdminCropMap from './AdminCropMap';
 import AdminStatsOverview from './AdminStatsOverview';
@@ -260,20 +259,6 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
             const mapEl = document.getElementById('admin-crop-gis-map');
             if (mapEl) mapEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }}
-        />
-
-        {/* 1. Cascading Geographic & Agronomic Filters */}
-        <AdminFilterToolbar
-          filterOptions={filterOptions}
-          selectedFilters={selectedFilters}
-          onFilterChange={handleFilterChange}
-          onResetFilters={handleResetFilters}
-          searchQuery={searchQuery}
-          onSearchChange={(q) => {
-            setSearchQuery(q);
-            setCurrentPage(1);
-          }}
-          totalMatches={markersData.total_matches}
         />
 
         {/* 2. Interactive GIS Cadastral Map with Crop Symbols & Status Colors */}
