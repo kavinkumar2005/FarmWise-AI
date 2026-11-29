@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   MapPin, ShieldCheck, Filter, Layers, BarChart3, Database, 
   RotateCcw, Sparkles, RefreshCw, FileText, ArrowLeft, TrendingUp, AlertTriangle 
@@ -10,6 +10,8 @@ import AdminCropMap from './AdminCropMap';
 import AdminStatsOverview from './AdminStatsOverview';
 import AdminRecordTable from './AdminRecordTable';
 import AdminRecordDetailModal from './AdminRecordDetailModal';
+import AdminVoiceCopilot from './AdminVoiceCopilot';
+import AdminGeoVerificationPanel from './AdminGeoVerificationPanel';
 
 export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
   // State for Filters
@@ -41,6 +43,7 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
   // Selected Record & Modal
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [detailModalRecord, setDetailModalRecord] = useState(null);
+  const skipNextMarkerFetchRef = useRef(false);
 
   // Recommendation Analytics State
   const [recommendationAnalytics, setRecommendationAnalytics] = useState(null);
@@ -77,18 +80,19 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
           search: searchQuery
         };
 
-        const [markersRes, overviewRes, tableRes, recoAnalyticsRes] = await Promise.all([
-          api.getCropMonitoringMarkers(currentParams, 1500),
+        const shouldSkipMarkers = skipNextMarkerFetchRef.current;
+        skipNextMarkerFetchRef.current = false;
+
+        const [markersRes, overviewRes, tableRes] = await Promise.all([
+          shouldSkipMarkers ? Promise.resolve(null) : api.getCropMonitoringMarkers(currentParams, 1500),
           api.getCropMonitoringOverview(currentParams),
-          api.getCropMonitoringRecords(currentPage, 25, currentParams),
-          api.getAdminRecommendationAnalytics(selectedFilters.district, selectedFilters.village)
+          api.getCropMonitoringRecords(currentPage, 25, currentParams)
         ]);
 
         if (isMounted) {
-          setMarkersData(markersRes);
+          if (markersRes) setMarkersData(markersRes);
           setOverviewData(overviewRes);
           setRecordsData(tableRes);
-          setRecommendationAnalytics(recoAnalyticsRes);
         }
       } catch (err) {
         console.error("Failed fetching crop monitoring data:", err);
@@ -238,6 +242,26 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
       </div>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+        {/* 0. Interactive GIS Voice & Analytics Assistant */}
+        <AdminVoiceCopilot
+          onApplyVoiceResult={(res) => {
+            if (res?.markers_data) {
+              skipNextMarkerFetchRef.current = true;
+              setMarkersData(res.markers_data);
+            }
+            if (res?.applied_filters) {
+              setSelectedFilters((prev) => ({
+                ...prev,
+                district: res.applied_filters.district || 'ALL',
+                crop: res.applied_filters.crop || 'ALL',
+                health: res.applied_filters.health || 'ALL'
+              }));
+            }
+            const mapEl = document.getElementById('admin-crop-gis-map');
+            if (mapEl) mapEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }}
+        />
+
         {/* 1. Cascading Geographic & Agronomic Filters */}
         <AdminFilterToolbar
           filterOptions={filterOptions}
@@ -283,6 +307,15 @@ export default function AdminDashboard({ onBackToFarmerView = () => {} }) {
 
           <AdminStatsOverview overviewData={overviewData} />
         </div>
+
+        {/* 4. Hybrid Anti-Spoofing Farmer Geo-Verification Queue */}
+        <AdminGeoVerificationPanel
+          onFocusCoords={(lat, lng) => {
+            setMarkersData((prev) => ({ ...prev, center: [lat, lng] }));
+            const mapEl = document.getElementById('admin-crop-gis-map');
+            if (mapEl) mapEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }}
+        />
 
         {/* 5. Crop Record Management Table */}
         <div className="space-y-2">

@@ -37,6 +37,34 @@ function createCropMarkerIcon(emoji, statusColor, isSelected) {
   });
 }
 
+function createClusterMarkerIcon(count, ringColor) {
+  const size = count >= 100 ? 44 : count >= 20 ? 38 : 34;
+  return new L.DivIcon({
+    className: 'custom-crop-marker',
+    html: `
+      <div style="
+        background: rgba(15, 23, 42, 0.9);
+        border: 3px solid ${ringColor};
+        color: #ffffff;
+        width: ${size}px;
+        height: ${size}px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 4px 14px rgba(0,0,0,0.45);
+        font-size: 12px;
+        font-weight: 800;
+        font-family: ui-monospace, monospace;
+      ">
+        ${count}
+      </div>
+    `,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2]
+  });
+}
+
 function MapFlyTo({ center, zoom = 14 }) {
   const map = useMap();
   useEffect(() => {
@@ -51,8 +79,9 @@ function MapMoveTracker({ onMove }) {
   useMapEvents({
     moveend: (e) => {
       const c = e.target.getCenter();
+      const z = e.target.getZoom();
       if (c && typeof c.lat === 'number' && typeof c.lng === 'number') {
-        onMove([c.lat, c.lng]);
+        onMove([c.lat, c.lng], z);
       }
     }
   });
@@ -109,6 +138,7 @@ export default function AdminCropMap({
   const [mapCenter, setMapCenter] = useState(center);
   const [liveFocus, setLiveFocus] = useState(center);
   const [zoomLevel, setZoomLevel] = useState(13);
+  const [liveZoom, setLiveZoom] = useState(13);
 
   useEffect(() => {
     if (center && center[0] && center[1]) {
@@ -116,6 +146,37 @@ export default function AdminCropMap({
       setLiveFocus(center);
     }
   }, [center]);
+
+  // Spatial clustering to keep map uncluttered when zoomed out
+  const clusteredItems = useMemo(() => {
+    const valid = markers.filter((m) => m && m.lat && m.lng && !isNaN(m.lat) && !isNaN(m.lng));
+    if (liveZoom >= 14 || valid.length <= 75) {
+      return valid.map((m) => ({ type: 'marker', marker: m }));
+    }
+    const cellSize = 0.025 / Math.pow(2, Math.max(0, liveZoom - 11));
+    const buckets = new Map();
+    for (const m of valid) {
+      const gx = Math.floor(m.lat / cellSize);
+      const gy = Math.floor(m.lng / cellSize);
+      const key = `${gx}:${gy}`;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(m);
+    }
+    const out = [];
+    for (const [key, list] of buckets.entries()) {
+      if (list.length === 1) {
+        out.push({ type: 'marker', marker: list[0] });
+      } else {
+        const avgLat = list.reduce((s, x) => s + x.lat, 0) / list.length;
+        const avgLng = list.reduce((s, x) => s + x.lng, 0) / list.length;
+        const hasCrit = list.some((x) => x.health_status === 'Critical' || x.disease_status === 'Disease Detected');
+        const hasMod = list.some((x) => x.health_status === 'Moderate');
+        const ringColor = hasCrit ? '#ef4444' : hasMod ? '#eab308' : '#16a34a';
+        out.push({ type: 'cluster', id: key, lat: avgLat, lng: avgLng, count: list.length, ringColor });
+      }
+    }
+    return out;
+  }, [markers, liveZoom]);
 
   // Handle marker selection
   const handleMarkerClick = (marker) => {
@@ -138,7 +199,12 @@ export default function AdminCropMap({
         style={{ background: '#0f172a' }}
       >
         <MapFlyTo center={mapCenter} zoom={zoomLevel} />
-        <MapMoveTracker onMove={setLiveFocus} />
+        <MapMoveTracker
+          onMove={(coords, z) => {
+            setLiveFocus(coords);
+            if (typeof z === 'number') setLiveZoom(z);
+          }}
+        />
 
         {/* Base Tile Layer */}
         {mapLayer === 'satellite' ? (
@@ -179,8 +245,25 @@ export default function AdminCropMap({
           />
         )}
 
-        {/* Interactive Crop Markers */}
-        {markers.filter(m => m && m.lat && m.lng && !isNaN(m.lat) && !isNaN(m.lng)).map((m) => {
+        {/* Interactive Clustered / Individual Crop Markers */}
+        {clusteredItems.map((item) => {
+          if (item.type === 'cluster') {
+            return (
+              <Marker
+                key={`cluster-${item.id}`}
+                position={[item.lat, item.lng]}
+                icon={createClusterMarkerIcon(item.count, item.ringColor)}
+                eventHandlers={{
+                  click: () => {
+                    setMapCenter([item.lat, item.lng]);
+                    setZoomLevel(Math.min(16, liveZoom + 2));
+                    setLiveZoom(Math.min(16, liveZoom + 2));
+                  }
+                }}
+              />
+            );
+          }
+          const m = item.marker;
           const isSelected = selectedRecord?.id === m.id;
           return (
             <Marker

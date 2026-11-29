@@ -341,7 +341,176 @@ Text to translate:
 # ADMIN GEOGRAPHIC CROP MONITORING DASHBOARD APIS
 # ─────────────────────────────────────────────────────────────
 from app.services.crop_monitoring_service import crop_monitoring_service
+from app.services.geo_verification_service import geo_verification_service
 from pydantic import BaseModel
+
+class AdminVoiceQueryPayload(BaseModel):
+    query: str
+
+class GeoVerificationReviewPayload(BaseModel):
+    action: str  # VERIFY | REJECT_SPOOF | REQUEST_360
+    notes: Optional[str] = ""
+
+@app.post("/api/verification/submit")
+async def submit_farmer_geo_verification(
+    survey_number: str = Form("1342"),
+    reported_lat: float = Form(...),
+    reported_lon: float = Form(...),
+    gps_accuracy_m: float = Form(15.0),
+    capture_mode: str = Form("SINGLE_PHOTO"),
+    photo_count: int = Form(1),
+    exif_lat: Optional[float] = Form(None),
+    exif_lon: Optional[float] = Form(None),
+    crop_name: Optional[str] = Form(None),
+    farmer_name: str = Form("R. Kavinkumar"),
+    file: Optional[UploadFile] = File(None)
+):
+    """Receives farmer field photo(s) + GPS/EXIF metadata and runs Hybrid Anti-Spoofing Geo-Verification."""
+    saved_path = None
+    image_url = None
+    if file and file.filename:
+        ext = Path(file.filename).suffix or ".jpg"
+        fname = f"verify_{uuid.uuid4().hex[:8]}{ext}"
+        dest = uploads_dir / fname
+        with open(dest, "wb") as buf:
+            shutil.copyfileobj(file.file, buf)
+        saved_path = str(dest)
+        image_url = f"/uploads/{fname}"
+
+    return geo_verification_service.submit_verification(
+        survey_number=survey_number,
+        reported_lat=reported_lat,
+        reported_lon=reported_lon,
+        gps_accuracy_m=gps_accuracy_m,
+        capture_mode=capture_mode,
+        photo_count=photo_count,
+        image_path=saved_path,
+        image_url=image_url,
+        exif_lat=exif_lat,
+        exif_lon=exif_lon,
+        crop_name=crop_name,
+        farmer_name=farmer_name,
+    )
+
+@app.get("/api/admin/geo-verification/submissions")
+def list_geo_verification_submissions():
+    return {"submissions": geo_verification_service.list_submissions()}
+
+@app.put("/api/admin/geo-verification/submissions/{submission_id}")
+def review_geo_verification_submission(submission_id: str, payload: GeoVerificationReviewPayload):
+    updated = geo_verification_service.review_submission(submission_id, payload.action, payload.notes or "")
+    if not updated:
+        raise HTTPException(status_code=404, detail="Submission not found")
+    return {"status": "success", "submission": updated}
+
+@app.post("/api/admin/voice-query")
+def admin_voice_query(payload: AdminVoiceQueryPayload):
+    """Parses admin natural-language / voice query, filters GIS map, computes profit/health analytics, and returns spoken response."""
+    q = (payload.query or "").strip()
+    ql = q.lower()
+
+    # Parse District
+    district = "ALL"
+    for d in ["Salem", "Tenkasi", "Thoothukudi", "Erode"]:
+        if d.lower() in ql:
+            district = d
+            break
+
+    # Parse Crops (supports multiple crops e.g. 'paddy and sugarcane')
+    crop_aliases = [
+        ("Rice (Paddy)", ["paddy", "rice", "nel"]),
+        ("Sugarcane", ["sugarcane", "cane", "karumbu"]),
+        ("Coconut", ["coconut", "thennai"]),
+        ("Maize", ["maize", "corn"]),
+        ("Banana", ["banana", "vazhai"]),
+        ("Groundnut", ["groundnut", "peanut"]),
+        ("Cotton", ["cotton", "paruthi"]),
+    ]
+    matched_crops = [cname for cname, keys in crop_aliases if any(k in ql for k in keys)]
+    crop_param = ",".join(matched_crops) if matched_crops else "ALL"
+
+    # Parse Health
+    health = "ALL"
+    if "unhealthy" in ql or "poor" in ql or "sick" in ql:
+        health = "UNHEALTHY"
+    elif "critical" in ql or "disease" in ql:
+        health = "Critical"
+    elif "moderate" in ql:
+        health = "Moderate"
+    elif "healthy" in ql:
+        health = "Healthy"
+
+    # Compute analytics across all matching district+crop records (for healthy vs unhealthy comparison)
+    all_scope = crop_monitoring_service.filter_records(district=district, crop=crop_param)
+    filtered_scope = crop_monitoring_service.filter_records(district=district, crop=crop_param, health=health)
+    markers_res = crop_monitoring_service.get_map_markers(district=district, crop=crop_param, health=health, limit=1500)
+
+    total_in_scope = len(all_scope)
+    healthy_count = sum(1 for r in all_scope if r["health_status"] == "Healthy")
+    unhealthy_count = sum(1 for r in all_scope if r["health_status"] in ("Moderate", "Critical"))
+    critical_count = sum(1 for r in all_scope if r["health_status"] == "Critical")
+    avg_health = round(sum((r.get("health_score") or 75) for r in filtered_scope) / max(1, len(filtered_scope)), 1)
+    total_area = round(sum(r.get("area_acres", 1.0) for r in filtered_scope), 1)
+
+    # TNAU per-acre profit benchmarks (INR)
+    PROFIT_PER_ACRE = {
+        "Rice (Paddy)": 34810,
+        "Sugarcane": 78500,
+        "Coconut": 124900,
+        "Maize": 45240,
+        "Banana": 112000,
+        "Groundnut": 59775,
+        "Cotton": 48200,
+    }
+    crop_breakdown = {}
+    est_net_profit = 0.0
+    for r in filtered_scope:
+        c = r["crop_name"]
+        ar = r.get("area_acres", 1.0)
+        p_acre = PROFIT_PER_ACRE.get(c, 42000)
+        est_net_profit += ar * p_acre
+        if c not in crop_breakdown:
+            crop_breakdown[c] = {"crop": c, "parcels": 0, "area_acres": 0.0, "est_profit_inr": 0}
+        crop_breakdown[c]["parcels"] += 1
+        crop_breakdown[c]["area_acres"] = round(crop_breakdown[c]["area_acres"] + ar, 1)
+        crop_breakdown[c]["est_profit_inr"] += int(round(ar * p_acre))
+
+    est_net_profit = int(round(est_net_profit))
+    est_gross_rev = int(round(est_net_profit * 1.62))
+    healthy_pct = round((healthy_count / max(1, total_in_scope)) * 100, 1)
+
+    scope_label = f"{' and '.join(matched_crops) if matched_crops else 'all crops'} in {district if district != 'ALL' else 'all districts'}"
+    health_label = f"{health.lower()} " if health != "ALL" else ""
+    speech_text = (
+        f"Showing {len(filtered_scope)} {health_label}parcels of {scope_label}, covering {total_area} acres. "
+        f"Out of {total_in_scope} total parcels in this selection, {healthy_count} are healthy ({healthy_pct} percent) "
+        f"and {unhealthy_count} are unhealthy, with an average health score of {avg_health} percent. "
+        f"Estimated net profit is {est_net_profit:,} rupees. The map has been updated to focus on these parcels."
+    )
+
+    return {
+        "query": q,
+        "applied_filters": {
+            "district": district,
+            "crop": crop_param,
+            "health": health,
+        },
+        "analytics": {
+            "matching_parcels": len(filtered_scope),
+            "total_in_scope": total_in_scope,
+            "healthy_count": healthy_count,
+            "unhealthy_count": unhealthy_count,
+            "critical_count": critical_count,
+            "healthy_pct": healthy_pct,
+            "avg_health_score": avg_health,
+            "total_area_acres": total_area,
+            "estimated_gross_revenue_inr": est_gross_rev,
+            "estimated_net_profit_inr": est_net_profit,
+            "crop_breakdown": list(crop_breakdown.values()),
+        },
+        "speech_text": speech_text,
+        "markers_data": markers_res,
+    }
 
 class CropRecordUpdatePayload(BaseModel):
     crop_name: Optional[str] = None

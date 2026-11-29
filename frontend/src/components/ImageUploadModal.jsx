@@ -1,14 +1,22 @@
 import React, { useState, useRef } from 'react';
-import { X, UploadCloud, Camera, CheckCircle2, Loader2, Sparkles, ArrowRight } from 'lucide-react';
+import { X, UploadCloud, Camera, CheckCircle2, Loader2, ArrowRight, ShieldCheck, MapPin, Compass, AlertTriangle } from 'lucide-react';
 import { api, createGroundedAdvisory, detectCropFromImage } from '../services/api';
 
 export default function ImageUploadModal({ isOpen, onClose, onUploadComplete, lang = 'en' }) {
   const [dragActive, setDragActive] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
+  const [extraFilesCount, setExtraFilesCount] = useState(0);
   const [previewUrl, setPreviewUrl] = useState(null);
-  const [surveyNo, setSurveyNo] = useState('');
+  const [surveyNo, setSurveyNo] = useState('1342');
   const [isUploading, setIsUploading] = useState(false);
+  const [showVerifySection, setShowVerifySection] = useState(false);
+  const [captureMode, setCaptureMode] = useState('360_MULTI_ANGLE');
+  const [gpsCoords, setGpsCoords] = useState(null);
+  const [simulateSpoof, setSimulateSpoof] = useState(false);
+  const [isSubmittingVerify, setIsSubmittingVerify] = useState(false);
+  const [verifyResult, setVerifyResult] = useState(null);
   const fileInputRef = useRef(null);
+  const multiInputRef = useRef(null);
 
   if (!isOpen) return null;
 
@@ -99,6 +107,54 @@ export default function ImageUploadModal({ isOpen, onClose, onUploadComplete, la
     }
   };
 
+  const handleCaptureGps = () => {
+    if (simulateSpoof) {
+      setGpsCoords({ lat: 13.0827, lon: 80.2707, accuracy: 12, label: 'Chennai (Simulated Spoof)' });
+      return;
+    }
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setGpsCoords({
+            lat: +pos.coords.latitude.toFixed(5),
+            lon: +pos.coords.longitude.toFixed(5),
+            accuracy: Math.round(pos.coords.accuracy || 10),
+            label: 'Live Device GPS'
+          });
+        },
+        () => {
+          setGpsCoords({ lat: 9.24645, lon: 77.37988, accuracy: 8, label: 'Sivagiri Field GPS' });
+        },
+        { enableHighAccuracy: true, timeout: 4000 }
+      );
+    } else {
+      setGpsCoords({ lat: 9.24645, lon: 77.37988, accuracy: 8, label: 'Sivagiri Field GPS' });
+    }
+  };
+
+  const handleSubmitGeoVerification = async () => {
+    setIsSubmittingVerify(true);
+    setVerifyResult(null);
+    try {
+      const coords = simulateSpoof
+        ? { lat: 13.0827, lon: 80.2707, accuracy: 12 }
+        : (gpsCoords || { lat: 9.24645, lon: 77.37988, accuracy: 9 });
+      const res = await api.submitGeoVerification({
+        survey_number: surveyNo || '1342',
+        reported_lat: coords.lat,
+        reported_lon: coords.lon,
+        gps_accuracy_m: coords.accuracy,
+        capture_mode: captureMode,
+        photo_count: captureMode === '360_MULTI_ANGLE' ? Math.max(4, extraFilesCount + 1) : 1,
+        file: selectedFile,
+        previewUrl
+      });
+      setVerifyResult(res);
+    } finally {
+      setIsSubmittingVerify(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
       <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden">
@@ -181,6 +237,135 @@ export default function ImageUploadModal({ isOpen, onClose, onUploadComplete, la
               </>
             )}
           </button>
+
+          {/* Toggle: Submit for Admin Land Geo-Verification */}
+          <div className="pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => {
+                setShowVerifySection((v) => !v);
+                if (!gpsCoords) handleCaptureGps();
+              }}
+              className="w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center justify-between transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                <span>{lang === 'ta' ? 'அரசு / நிர்வாக நில சரிபார்ப்புக்கு அனுப்புக (GPS + 360°)' : 'Submit for Admin Land Geo-Verification (GPS + 360°)'}</span>
+              </span>
+              <span className="text-[10px] text-emerald-700 font-semibold">{showVerifySection ? 'Hide' : 'Open'}</span>
+            </button>
+
+            {showVerifySection && (
+              <div className="mt-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">Survey Number</label>
+                    <input
+                      type="text"
+                      value={surveyNo}
+                      onChange={(e) => setSurveyNo(e.target.value)}
+                      placeholder="e.g. 1342, 1476"
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">Capture Mode</label>
+                    <select
+                      value={captureMode}
+                      onChange={(e) => setCaptureMode(e.target.value)}
+                      className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold"
+                    >
+                      <option value="360_MULTI_ANGLE">360° / 4-Angle Capture</option>
+                      <option value="SINGLE_PHOTO">Single Field Photo</option>
+                    </select>
+                  </div>
+                </div>
+
+                {captureMode === '360_MULTI_ANGLE' && (
+                  <div className="flex items-center justify-between gap-2 bg-white p-2 rounded-xl border border-slate-200">
+                    <span className="flex items-center gap-1.5 text-[11px] text-slate-700 font-medium">
+                      <Compass className="w-3.5 h-3.5 text-emerald-600" />
+                      Attach N/E/S/W or 360° panorama ({extraFilesCount} extra)
+                    </span>
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/*"
+                      ref={multiInputRef}
+                      onChange={(e) => setExtraFilesCount(e.target.files?.length || 0)}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => multiInputRef.current?.click()}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-bold cursor-pointer"
+                    >
+                      + Add Angles
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCaptureGps}
+                    className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 font-semibold inline-flex items-center gap-1 text-[11px] cursor-pointer"
+                  >
+                    <MapPin className="w-3 h-3" />
+                    {gpsCoords ? `${gpsCoords.lat}°N, ${gpsCoords.lon}°E (±${gpsCoords.accuracy}m)` : 'Capture GPS'}
+                  </button>
+
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-rose-700 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={simulateSpoof}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setSimulateSpoof(checked);
+                        setGpsCoords(
+                          checked
+                            ? { lat: 13.0827, lon: 80.2707, accuracy: 12, label: 'Chennai (Simulated Spoof)' }
+                            : { lat: 9.24645, lon: 77.37988, accuracy: 8, label: 'Sivagiri Field GPS' }
+                        );
+                      }}
+                    />
+                    <span>Simulate Chennai Spoof</span>
+                  </label>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleSubmitGeoVerification}
+                  disabled={!selectedFile || isSubmittingVerify}
+                  className="w-full py-2 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {isSubmittingVerify ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                  <span>{isSubmittingVerify ? 'Verifying Coordinates...' : 'Send to Admin Geo-Verification Queue'}</span>
+                </button>
+
+                {verifyResult && (
+                  <div className={`p-2.5 rounded-xl border text-[11px] space-y-1 ${
+                    verifyResult.verdict === 'SPOOF_DETECTED'
+                      ? 'bg-rose-50 border-rose-200 text-rose-900'
+                      : verifyResult.verdict === 'AUTHENTIC_VERIFIED'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-amber-50 border-amber-200 text-amber-900'
+                  }`}>
+                    <div className="font-bold flex items-center justify-between">
+                      <span className="flex items-center gap-1">
+                        {verifyResult.verdict === 'SPOOF_DETECTED' ? <AlertTriangle className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                        {verifyResult.status}
+                      </span>
+                      <span>Trust Score: {verifyResult.trust_score}%</span>
+                    </div>
+                    <div className="text-[10px]">
+                      ID: {verifyResult.submission_id} &bull; Distance from Survey #{verifyResult.survey_number}: <b>{verifyResult.distance_km} km</b>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

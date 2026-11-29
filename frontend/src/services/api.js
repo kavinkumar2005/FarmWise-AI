@@ -1539,11 +1539,19 @@ If the question is in English, reply in English.`;
       console.warn("Failed fetching crop monitoring filters:", e);
     }
     return {
-      districts: ["Tenkasi", "Thoothukudi"],
-      taluks_by_district: { "Tenkasi": ["Sivagiri"], "Thoothukudi": ["Thoothukudi"] },
-      villages_by_taluk: { 
+      districts: ["Tenkasi", "Thoothukudi", "Salem", "Erode"],
+      taluks_by_district: {
+        "Tenkasi": ["Sivagiri"],
+        "Thoothukudi": ["Thoothukudi"],
+        "Salem": ["Attur", "Mettur"],
+        "Erode": ["Gobichettipalayam"]
+      },
+      villages_by_taluk: {
         "Sivagiri": ["Sivagiri", "Vasudevanallur", "Rayagiri", "Thenmalai", "Viswanathaperi", "Thalavaipuram"],
-        "Thoothukudi": ["Keelathattaparai", "Melathattaparai", "Peroorani", "Allikulam", "Ramasamypuram", "Umarikottai", "South Silukanpatti"]
+        "Thoothukudi": ["Keelathattaparai", "Melathattaparai", "Peroorani", "Allikulam", "Ramasamypuram", "Umarikottai", "South Silukanpatti"],
+        "Attur": ["Attur", "Thalaivasal", "Pethanaickenpalayam"],
+        "Mettur": ["Mettur", "Omalur", "Sankari"],
+        "Gobichettipalayam": ["Gobichettipalayam", "Bhavani", "Sathyamangalam"]
       },
       crops: ["Rice (Paddy)", "Coconut", "Maize", "Banana", "Sugarcane", "Groundnut", "Sorghum", "Cassava", "Marigold"],
       seasons: ["Rabi (Navarai / Winter)", "Kharif (Kuruvai / Samba)"],
@@ -1967,6 +1975,376 @@ If the question is in English, reply in English.`;
         { season: "Zaid / Perennial", percentage: 10 }
       ],
       sample_farmer_recommendations: []
+    };
+  },
+
+  // ─── HYBRID ANTI-SPOOFING GEO-VERIFICATION (FARMER -> ADMIN) ───
+  async submitGeoVerification(payload) {
+    try {
+      const formData = new FormData();
+      formData.append('survey_number', payload.survey_number || '1342');
+      formData.append('reported_lat', String(payload.reported_lat));
+      formData.append('reported_lon', String(payload.reported_lon));
+      formData.append('gps_accuracy_m', String(payload.gps_accuracy_m || 12));
+      formData.append('capture_mode', payload.capture_mode || 'SINGLE_PHOTO');
+      formData.append('photo_count', String(payload.photo_count || 1));
+      if (payload.crop_name) formData.append('crop_name', payload.crop_name);
+      if (payload.farmer_name) formData.append('farmer_name', payload.farmer_name);
+      if (payload.file) formData.append('file', payload.file);
+
+      const res = await axios.post(`${API_BASE}/verification/submit`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 8000
+      });
+      if (res.data && res.data.submission_id) return res.data;
+    } catch (e) {
+      console.warn("Backend verification submit unreachable; using local hybrid verifier.", e);
+    }
+
+    // Resilient client-side Hybrid Geo-Verification fallback (mirrors backend logic)
+    const sNo = String(payload.survey_number || '1342').replace(/[^a-zA-Z0-9]/g, '');
+    const parcel = DEFAULT_PARCELS[sNo] || DEFAULT_PARCELS["1342"];
+    const cadLat = parcel.latitude;
+    const cadLon = parcel.longitude;
+    const repLat = Number(payload.reported_lat);
+    const repLon = Number(payload.reported_lon);
+
+    const toRad = (deg) => (deg * Math.PI) / 180;
+    const dLat = toRad(repLat - cadLat);
+    const dLon = toRad(repLon - cadLon);
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(cadLat)) * Math.cos(toRad(repLat)) * Math.sin(dLon / 2) ** 2;
+    const distKm = +(6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(2);
+    const acc = Number(payload.gps_accuracy_m || 12);
+    const isMulti = payload.capture_mode === '360_MULTI_ANGLE' || (payload.photo_count || 1) >= 2;
+
+    let score = 100;
+    const checks = [];
+    if (distKm <= 0.5) {
+      checks.push({ name: "Cadastral Centroid Match", passed: true, detail: `${distKm} km from Survey #${sNo} centroid` });
+    } else if (distKm <= 2.5 && acc > 60) {
+      score -= 30;
+      checks.push({ name: "Cadastral Centroid Match", passed: false, detail: `${distKm} km offset with weak GPS (±${acc}m)` });
+    } else {
+      score -= 65;
+      checks.push({ name: "Cadastral Centroid Match", passed: false, detail: `${distKm} km mismatch from Survey #${sNo} (${parcel.village_name}, ${parcel.district})` });
+    }
+    checks.push({ name: "EXIF vs Browser GPS", passed: distKm <= 1.0, detail: distKm <= 1.0 ? "Browser GPS & device telemetry consistent" : "Location telemetry conflicts with parcel coordinates" });
+    checks.push({ name: "Satellite / Weather Check", passed: acc <= 60, detail: acc <= 60 ? `Clean satellite lock (±${acc}m)` : `Weak GPS lock (±${acc}m) — possible cloud/multipath drift` });
+    checks.push({ name: "Multi-Angle / 360° Coverage", passed: isMulti, detail: isMulti ? `${payload.photo_count || 2} directional/360° frames attached` : "Single photo only (360° recommended for audit)" });
+    if (isMulti) score = Math.min(99, score + 6);
+    score = Math.max(8, Math.min(99, score));
+
+    const verdict = distKm > 5 ? "SPOOF_DETECTED" : (score >= 75 && distKm <= 0.5 ? "AUTHENTIC_VERIFIED" : "NEEDS_360_RECAPTURE");
+    const status = distKm > 5 ? "Flagged (Spoof Alert)" : (verdict === "AUTHENTIC_VERIFIED" ? "Pending Admin Review" : "360° Recapture Recommended");
+
+    const sub = {
+      submission_id: `GV-${Math.floor(1004 + Math.random() * 900)}`,
+      survey_number: sNo,
+      farmer_name_masked: "R. K****",
+      village: parcel.village_name,
+      district: parcel.district,
+      crop_name: payload.crop_name || parcel.recorded_crop,
+      capture_mode: payload.capture_mode || 'SINGLE_PHOTO',
+      photo_count: payload.photo_count || 1,
+      image_urls: [payload.previewUrl || "/samples/sample_paddy_tillering.jpg"],
+      cadastral_lat: +cadLat.toFixed(5),
+      cadastral_lon: +cadLon.toFixed(5),
+      reported_lat: +repLat.toFixed(5),
+      reported_lon: +repLon.toFixed(5),
+      gps_accuracy_m: acc,
+      distance_km: distKm,
+      weather_condition: acc > 60 ? "Overcast / Rain Drift" : "Partly cloudy",
+      poor_weather_drift: acc > 60,
+      trust_score: score,
+      verdict,
+      status,
+      checks,
+      submitted_at: new Date().toISOString().replace('T', ' ').slice(0, 19),
+      admin_notes: ""
+    };
+
+    try {
+      const existing = JSON.parse(localStorage.getItem('uzhavan_geo_submissions') || '[]');
+      localStorage.setItem('uzhavan_geo_submissions', JSON.stringify([sub, ...existing]));
+    } catch {}
+    return sub;
+  },
+
+  async getGeoVerificationSubmissions() {
+    const seedSubs = [
+      {
+        submission_id: "GV-1001",
+        survey_number: "1342",
+        farmer_name_masked: "R. K****",
+        village: "Sivagiri",
+        district: "Tenkasi",
+        crop_name: "Coconut",
+        capture_mode: "360_MULTI_ANGLE",
+        photo_count: 4,
+        image_urls: ["/samples/sample_coconut.jpg"],
+        cadastral_lat: 9.24637,
+        cadastral_lon: 77.3798,
+        reported_lat: 9.24651,
+        reported_lon: 77.37992,
+        gps_accuracy_m: 6.5,
+        distance_km: 0.02,
+        weather_condition: "Partly cloudy (28% cloud cover)",
+        poor_weather_drift: false,
+        trust_score: 97,
+        verdict: "AUTHENTIC_VERIFIED",
+        status: "Verified",
+        checks: [
+          { name: "Cadastral Centroid Match", passed: true, detail: "0.02 km from Survey #1342 boundary (within 50m)" },
+          { name: "EXIF vs Browser GPS", passed: true, detail: "EXIF & GPS match within 16m" },
+          { name: "Satellite / Weather Check", passed: true, detail: "Clear GPS lock (28% cloud cover)" },
+          { name: "Multi-Angle / 360° Coverage", passed: true, detail: "4 directional angles verified" }
+        ],
+        submitted_at: "2026-11-29 09:40:12",
+        admin_notes: "Verified authentic Sivagiri parcel."
+      },
+      {
+        submission_id: "GV-1002",
+        survey_number: "1476",
+        farmer_name_masked: "S. M****",
+        village: "Gobichettipalayam",
+        district: "Erode",
+        crop_name: "Rice (Paddy)",
+        capture_mode: "SINGLE_PHOTO",
+        photo_count: 1,
+        image_urls: ["/samples/sample_paddy_tillering.jpg"],
+        cadastral_lat: 11.454,
+        cadastral_lon: 77.442,
+        reported_lat: 13.0827,
+        reported_lon: 80.2707,
+        gps_accuracy_m: 12.0,
+        distance_km: 354.6,
+        weather_condition: "Clear sky (12% cloud cover)",
+        poor_weather_drift: false,
+        trust_score: 14,
+        verdict: "SPOOF_DETECTED",
+        status: "Flagged (Spoof Alert)",
+        checks: [
+          { name: "Cadastral Centroid Match", passed: false, detail: "354.6 km mismatch — Device GPS in Chennai vs Survey in Erode" },
+          { name: "EXIF vs Browser GPS", passed: false, detail: "EXIF coordinates (Erode) conflict with Device GPS (Chennai)" },
+          { name: "Satellite / Weather Check", passed: true, detail: "Clear sky — mismatch is not weather-induced" },
+          { name: "Multi-Angle / 360° Coverage", passed: false, detail: "Single photo only — 360° multi-angle missing" }
+        ],
+        submitted_at: "2026-11-29 10:15:44",
+        admin_notes: "Potential GPS spoofing or forwarded photo from Chennai."
+      },
+      {
+        submission_id: "GV-1003",
+        survey_number: "870",
+        farmer_name_masked: "K. A****",
+        village: "Sivagiri",
+        district: "Tenkasi",
+        crop_name: "Banana",
+        capture_mode: "SINGLE_PHOTO",
+        photo_count: 1,
+        image_urls: ["/samples/sample_banana.jpg"],
+        cadastral_lat: 9.2512,
+        cadastral_lon: 77.3845,
+        reported_lat: 9.2598,
+        reported_lon: 77.3911,
+        gps_accuracy_m: 145.0,
+        distance_km: 1.2,
+        weather_condition: "Heavy overcast & rain (92% cloud cover)",
+        poor_weather_drift: true,
+        trust_score: 58,
+        verdict: "NEEDS_360_RECAPTURE",
+        status: "360° Recapture Requested",
+        checks: [
+          { name: "Cadastral Centroid Match", passed: false, detail: "1.2 km offset with weak GPS accuracy (±145m)" },
+          { name: "EXIF vs Browser GPS", passed: false, detail: "EXIF GPS stripped by messaging/compression" },
+          { name: "Satellite / Weather Check", passed: false, detail: "92% cloud cover / rain multipath drift detected" },
+          { name: "Multi-Angle / 360° Coverage", passed: false, detail: "Needs 360° / 4-direction recapture with boundary landmarks" }
+        ],
+        submitted_at: "2026-11-29 10:52:09",
+        admin_notes: "Weather-induced GPS drift; requested 360° panorama."
+      }
+    ];
+
+    try {
+      const res = await axios.get(`${API_BASE}/admin/geo-verification/submissions`, { timeout: 6000 });
+      if (res.data && Array.isArray(res.data.submissions)) return res.data.submissions;
+    } catch {}
+
+    try {
+      const local = JSON.parse(localStorage.getItem('uzhavan_geo_submissions') || '[]');
+      return [...local, ...seedSubs];
+    } catch {
+      return seedSubs;
+    }
+  },
+
+  async reviewGeoVerificationSubmission(submissionId, action, notes = '') {
+    try {
+      const res = await axios.put(`${API_BASE}/admin/geo-verification/submissions/${submissionId}`, { action, notes }, { timeout: 6000 });
+      if (res.data && res.data.submission) return res.data.submission;
+    } catch {}
+
+    const statusMap = {
+      VERIFY: "Verified",
+      REJECT_SPOOF: "Rejected (Spoof Detected)",
+      REQUEST_360: "360° Recapture Requested"
+    };
+    const verdictMap = {
+      VERIFY: "AUTHENTIC_VERIFIED",
+      REJECT_SPOOF: "SPOOF_DETECTED",
+      REQUEST_360: "NEEDS_360_RECAPTURE"
+    };
+    try {
+      const local = JSON.parse(localStorage.getItem('uzhavan_geo_submissions') || '[]');
+      const updatedLocal = local.map((s) =>
+        s.submission_id === submissionId
+          ? { ...s, status: statusMap[action] || s.status, verdict: verdictMap[action] || s.verdict, admin_notes: notes || s.admin_notes }
+          : s
+      );
+      localStorage.setItem('uzhavan_geo_submissions', JSON.stringify(updatedLocal));
+    } catch {}
+    return {
+      submission_id: submissionId,
+      status: statusMap[action] || "Updated",
+      verdict: verdictMap[action] || "AUTHENTIC_VERIFIED",
+      admin_notes: notes
+    };
+  },
+
+  // ─── ADMIN INTERACTIVE VOICE & ANALYTICS COPILOT ───
+  async runAdminVoiceQuery(query) {
+    try {
+      const res = await axios.post(`${API_BASE}/admin/voice-query`, { query }, { timeout: 12000 });
+      if (res.data && res.data.analytics) return res.data;
+    } catch (e) {
+      console.warn("Backend voice query unreachable; running client analytics engine.", e);
+    }
+
+    const ql = String(query || '').toLowerCase();
+    let district = 'ALL';
+    if (ql.includes('salem')) district = 'Salem';
+    else if (ql.includes('tenkasi')) district = 'Tenkasi';
+    else if (ql.includes('thoothukudi') || ql.includes('tuticorin')) district = 'Thoothukudi';
+    else if (ql.includes('erode')) district = 'Erode';
+
+    const aliases = [
+      ['Rice (Paddy)', ['paddy', 'rice', 'nel']],
+      ['Sugarcane', ['sugarcane', 'cane', 'karumbu']],
+      ['Coconut', ['coconut', 'thennai']],
+      ['Maize', ['maize', 'corn']],
+      ['Banana', ['banana', 'vazhai']],
+      ['Groundnut', ['groundnut', 'peanut']],
+      ['Cotton', ['cotton', 'paruthi']]
+    ];
+    const matchedCrops = aliases.filter(([, keys]) => keys.some((k) => ql.includes(k))).map(([name]) => name);
+    const cropParam = matchedCrops.length ? matchedCrops.join(',') : 'ALL';
+
+    let health = 'ALL';
+    if (ql.includes('unhealthy') || ql.includes('poor') || ql.includes('sick')) health = 'UNHEALTHY';
+    else if (ql.includes('critical') || ql.includes('disease')) health = 'Critical';
+    else if (ql.includes('moderate')) health = 'Moderate';
+    else if (ql.includes('healthy')) health = 'Healthy';
+
+    const distCenters = {
+      Salem: { lat: 11.664, lng: 78.146, villages: ['Attur', 'Mettur', 'Omalur', 'Sankari', 'Thalaivasal'] },
+      Tenkasi: { lat: 9.289, lng: 77.443, villages: ['Sivagiri', 'Vasudevanallur', 'Rayagiri', 'Thenmalai'] },
+      Thoothukudi: { lat: 8.764, lng: 78.135, villages: ['Keelathattaparai', 'Korampallam', 'Umarikottai'] },
+      Erode: { lat: 11.454, lng: 77.442, villages: ['Gobichettipalayam', 'Bhavani', 'Sathyamangalam'] },
+      ALL: { lat: 10.790, lng: 78.704, villages: ['Sivagiri', 'Attur', 'Gobichettipalayam'] }
+    };
+    const dc = distCenters[district] || distCenters.ALL;
+    const cropsPool = matchedCrops.length ? matchedCrops : ['Rice (Paddy)', 'Sugarcane', 'Coconut', 'Maize'];
+    const emojiMap = { 'Rice (Paddy)': '🌾', Sugarcane: '🎋', Coconut: '🥥', Maize: '🌽', Banana: '🍌', Groundnut: '🥜', Cotton: '☁️' };
+    const profitPerAcre = { 'Rice (Paddy)': 34810, Sugarcane: 78500, Coconut: 124900, Maize: 45240, Banana: 112000, Groundnut: 59775, Cotton: 48200 };
+
+    const totalInScope = district === 'ALL' ? 320 : 120;
+    const allMarkers = [];
+    for (let i = 0; i < totalInScope; i++) {
+      const cName = cropsPool[i % cropsPool.length];
+      const isCrit = i % 9 === 0;
+      const isMod = !isCrit && i % 5 === 0;
+      const hStatus = isCrit ? 'Critical' : isMod ? 'Moderate' : 'Healthy';
+      const hScore = isCrit ? 44 : isMod ? 69 : 91 - (i % 7);
+      const angle = (i * 137.508) * (Math.PI / 180);
+      const rad = 0.008 + (i % 25) * 0.004;
+      allMarkers.push({
+        id: `VQ-${district.slice(0, 3).toUpperCase()}-${100 + i}`,
+        parcel_id: `TN-${district.slice(0, 3).toUpperCase()}-${200 + i}`,
+        survey_number: `${2100 + i}`,
+        sub_division: `${(i % 3) + 1}`,
+        village: dc.villages[i % dc.villages.length],
+        village_name: dc.villages[i % dc.villages.length],
+        taluk: district === 'ALL' ? 'Tenkasi' : district,
+        district: district === 'ALL' ? 'Tamil Nadu' : district,
+        lat: +(dc.lat + Math.cos(angle) * rad).toFixed(5),
+        lng: +(dc.lng + Math.sin(angle) * rad * 1.15).toFixed(5),
+        crop: cName,
+        crop_name: cName,
+        crop_emoji: emojiMap[cName] || '🌱',
+        marker_color: hStatus === 'Critical' ? '#ef4444' : hStatus === 'Moderate' ? '#eab308' : '#16a34a',
+        crop_stage: i % 2 === 0 ? 'full_growth' : 'vegetation',
+        health_status: hStatus,
+        health_score: hScore,
+        disease_status: isCrit ? 'Disease Detected' : 'No Disease Detected',
+        area_acres: +(1.2 + (i % 6) * 0.35).toFixed(2),
+        verification_status: 'Verified',
+        priority: isCrit ? 'HIGH' : isMod ? 'MEDIUM' : 'LOW',
+        farmer_name_masked: 'M. R****'
+      });
+    }
+
+    const filtered = allMarkers.filter((m) => {
+      if (health === 'UNHEALTHY') return m.health_status === 'Moderate' || m.health_status === 'Critical';
+      if (health !== 'ALL') return m.health_status === health;
+      return true;
+    });
+
+    const healthyCount = allMarkers.filter((m) => m.health_status === 'Healthy').length;
+    const unhealthyCount = allMarkers.length - healthyCount;
+    const criticalCount = allMarkers.filter((m) => m.health_status === 'Critical').length;
+    const avgHealth = +(filtered.reduce((acc, m) => acc + m.health_score, 0) / Math.max(1, filtered.length)).toFixed(1);
+    const totalArea = +filtered.reduce((acc, m) => acc + m.area_acres, 0).toFixed(1);
+
+    const breakdownMap = {};
+    let netProfit = 0;
+    filtered.forEach((m) => {
+      const p = m.area_acres * (profitPerAcre[m.crop_name] || 42000);
+      netProfit += p;
+      if (!breakdownMap[m.crop_name]) breakdownMap[m.crop_name] = { crop: m.crop_name, parcels: 0, area_acres: 0, est_profit_inr: 0 };
+      breakdownMap[m.crop_name].parcels += 1;
+      breakdownMap[m.crop_name].area_acres = +(breakdownMap[m.crop_name].area_acres + m.area_acres).toFixed(1);
+      breakdownMap[m.crop_name].est_profit_inr += Math.round(p);
+    });
+    netProfit = Math.round(netProfit);
+    const grossRev = Math.round(netProfit * 1.62);
+    const healthyPct = +((healthyCount / Math.max(1, allMarkers.length)) * 100).toFixed(1);
+
+    const scopeText = `${matchedCrops.length ? matchedCrops.join(' and ') : 'all crops'} in ${district === 'ALL' ? 'Tamil Nadu' : district + ' district'}`;
+    const healthWord = health === 'ALL' ? '' : `${health.toLowerCase()} `;
+    const speechText = `Showing ${filtered.length} ${healthWord}parcels of ${scopeText}, covering ${totalArea} acres. Out of ${allMarkers.length} total parcels, ${healthyCount} are healthy (${healthyPct} percent) and ${unhealthyCount} are unhealthy, with an average health score of ${avgHealth} percent. Estimated net profit is ${netProfit.toLocaleString('en-IN')} rupees. The map has been updated to focus on these parcels.`;
+
+    return {
+      query,
+      applied_filters: { district, crop: cropParam, health },
+      analytics: {
+        matching_parcels: filtered.length,
+        total_in_scope: allMarkers.length,
+        healthy_count: healthyCount,
+        unhealthy_count: unhealthyCount,
+        critical_count: criticalCount,
+        healthy_pct: healthyPct,
+        avg_health_score: avgHealth,
+        total_area_acres: totalArea,
+        estimated_gross_revenue_inr: grossRev,
+        estimated_net_profit_inr: netProfit,
+        crop_breakdown: Object.values(breakdownMap)
+      },
+      speech_text: speechText,
+      markers_data: {
+        total_matches: filtered.length,
+        rendered_count: filtered.length,
+        center: [dc.lat, dc.lng],
+        markers: filtered
+      }
     };
   }
 };
